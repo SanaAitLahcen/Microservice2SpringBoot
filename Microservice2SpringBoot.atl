@@ -1,0 +1,344 @@
+-- @path Microservice=/ProjetMicroservice/model/Microservice.ecore
+-- @path SpringBoot=/ProjetMicroservice/model/SpringBoot.ecore
+
+module Microservice2SpringBoot;
+
+create OUT : SpringBoot from IN : Microservice;
+
+-- Helper pour convertir les types de champs
+helper def: convertFieldType(type : Microservice!FieldType) : SpringBoot!FieldType =
+	if type = #STRING then #STRING
+	else if type = #INTEGER then #INTEGER
+	else if type = #LONG then #LONG
+	else if type = #DOUBLE then #DOUBLE
+	else if type = #FLOAT then #FLOAT
+	else if type = #BOOLEAN then #BOOLEAN
+	else if type = #DATE then #DATE
+	else if type = #DATETIME then #DATETIME
+	else #STRING
+	endif endif endif endif endif endif endif endif;
+
+-- Helper pour convertir les types de relations
+helper def: convertRelationType(type : Microservice!RelationType) : SpringBoot!RelationType =
+	if type = #ONE_TO_ONE then #ONE_TO_ONE
+	else if type = #ONE_TO_MANY then #ONE_TO_MANY
+	else if type = #MANY_TO_ONE then #MANY_TO_ONE
+	else if type = #MANY_TO_MANY then #MANY_TO_MANY
+	else #ONE_TO_ONE
+	endif endif endif endif;
+
+-- Helper pour convertir la visibilité
+helper def: convertVisibility(visibility : Microservice!Visibility) : SpringBoot!Visibility =
+	if visibility.oclIsUndefined() then #PRIVATE
+	else if visibility = #PUBLIC then #PUBLIC
+	else if visibility = #PRIVATE then #PRIVATE
+	else if visibility = #PROTECTED then #PROTECTED
+	else if visibility = #PACKAGE_PRIVATE then #PACKAGE_PRIVATE
+	else #PRIVATE
+	endif endif endif endif endif;
+
+-- Helper pour convertir HttpMethod
+helper def: convertHttpMethod(method : Microservice!HttpMethod) : SpringBoot!HttpMethod =
+	if method = #GET then #GET
+	else if method = #POST then #POST
+	else if method = #PUT then #PUT
+	else if method = #DELETE then #DELETE
+	else if method = #PATCH then #PATCH
+	else #GET
+	endif endif endif endif endif;
+
+-- Helper pour obtenir le nom du système depuis un élément
+helper context Microservice!MicroserviceElement def: getSystemName() : String =
+	if self.refImmediateComposite().oclIsKindOf(Microservice!MicroservicesSystem) then
+		self.refImmediateComposite().name
+	else
+		'DefaultSystem'
+	endif;
+
+-- Helper pour déterminer le package de base
+helper def: getBasePackage(systemName : String) : String =
+	if systemName.oclIsUndefined() or systemName = '' then
+		'com.example.application'
+	else
+		'com.example.' + systemName.toLower().replaceAll(' ', '_')
+	endif;
+
+-- Helper pour obtenir tous les endpoints d'un modèle
+helper context Microservice!Model def: getEndpointsForModel() : Sequence(Microservice!Endpoint) =
+	Microservice!Endpoint.allInstances()
+		->select(ep | ep.service.model = self);
+
+-- Transformation principale du système
+rule MicroserviceSystem2SpringBootSystem {
+	from
+		ms : Microservice!MicroservicesSystem
+	to
+		sb : SpringBoot!SpringBootSystem (
+			name <- ms.name,
+			-- CORRECTION: Inclure TOUS les éléments générés
+			elements <- ms.elements->select(e | e.oclIsTypeOf(Microservice!Model))
+				->collect(m | Sequence{
+					thisModule.resolveTemp(m, 'entity'),
+					thisModule.resolveTemp(m, 'repository'),
+					thisModule.resolveTemp(m, 'requestDTO'),
+					thisModule.resolveTemp(m, 'responseDTO'),
+					thisModule.resolveTemp(m, 'mapper'),
+					thisModule.resolveTemp(m, 'service'),
+					thisModule.resolveTemp(m, 'controller')
+				})->flatten()
+		)
+}
+
+-- Transformation Model vers tous les composants SpringBoot
+rule Model2SpringBootComponents {
+	from
+		model : Microservice!Model
+	to
+		entity : SpringBoot!Entity (
+			name <- model.name,
+			packageName <- thisModule.getBasePackage(model.getSystemName()) + '.entity',
+			stereotype <- '@Entity',
+			tableName <- if model.tableName.oclIsUndefined() or model.tableName = ''
+						then model.name.toLower()
+						else model.tableName endif,
+			hasAudit <- false,
+			fields <- model.fields,
+			relations <- model.relations
+		),
+		
+		repository : SpringBoot!Repository (
+			name <- model.name + 'Repository',
+			packageName <- thisModule.getBasePackage(model.getSystemName()) + '.repository',
+			stereotype <- '@Repository',
+			idType <- 'Long',
+			entity <- entity
+		),
+		
+		requestDTO : SpringBoot!DTO (
+			name <- model.name + 'RequestDTO',
+			packageName <- thisModule.getBasePackage(model.getSystemName()) + '.dto',
+			type <- #REQUEST,
+			fields <- model.fields->select(f | not f.primaryKey)
+				->collect(f | thisModule.createDTOFieldFromField(f, false))
+		),
+		
+		responseDTO : SpringBoot!DTO (
+			name <- model.name + 'ResponseDTO',
+			packageName <- thisModule.getBasePackage(model.getSystemName()) + '.dto',
+			type <- #RESPONSE,
+			fields <- model.fields->collect(f | thisModule.createDTOFieldFromField(f, true))
+		),
+		
+		mapper : SpringBoot!Mapper (
+			name <- model.name + 'Mapper',
+			packageName <- thisModule.getBasePackage(model.getSystemName()) + '.mapper',
+			entity <- entity,
+			requestDTO <- requestDTO,
+			responseDTO <- responseDTO
+		),
+		
+		-- CORRECTION: Créer le Service pour chaque Model
+		service : SpringBoot!Service (
+			name <- model.name + 'Service',
+			packageName <- thisModule.getBasePackage(model.getSystemName()) + '.service',
+			stereotype <- '@Service',
+			description <- 'Service for ' + model.name + ' operations',
+			transactional <- true,
+			repository <- repository
+		),
+		
+		-- CORRECTION: Créer UN seul Controller par Model avec TOUTES les méthodes CRUD
+		controller : SpringBoot!Controller (
+			name <- model.name + 'Controller',
+			packageName <- thisModule.getBasePackage(model.getSystemName()) + '.controller',
+			stereotype <- '@RestController',
+			basePath <- '/api/' + model.name.toLower() + 's',
+			produces <- 'application/json',
+			service <- service,
+			mapper <- mapper,
+			-- Générer toutes les méthodes CRUD standard
+			methods <- Sequence{
+				thisModule.createGetByIdMethod(model),
+				thisModule.createGetAllMethod(model),
+				thisModule.createCreateMethod(model),
+				thisModule.createUpdateMethod(model),
+				thisModule.createDeleteMethod(model)
+			}
+		)
+}
+
+-- Lazy rule pour créer un DTOField à partir d'un Field
+lazy rule createDTOFieldFromField {
+	from
+		field : Microservice!Field,
+		includeId : Boolean
+	to
+		dtoField : SpringBoot!DTOField (
+			name <- field.name,
+			type <- field.type.toString(),
+			nullable <- not field.required,
+			validation <- if field.required then '@NotNull' else '' endif,
+			visibility <- thisModule.convertVisibility(field.visibility)
+		)
+	do {
+		dtoField;
+	}
+}
+
+-- Transformation Field vers EntityField
+rule Field2EntityField {
+	from
+		field : Microservice!Field
+	to
+		entityField : SpringBoot!EntityField (
+			name <- field.name,
+			type <- thisModule.convertFieldType(field.type),
+			columnName <- field.name.toLower(),
+			isId <- field.primaryKey,
+			nullable <- not field.required,
+			unique <- field.primaryKey,
+			length <- if field.type = #STRING then 255 else 0 endif,
+			visibility <- thisModule.convertVisibility(field.visibility)
+		)
+}
+
+-- Transformation ModelRelation vers EntityRelation
+rule ModelRelation2EntityRelation {
+	from
+		relation : Microservice!ModelRelation
+	to
+		entityRelation : SpringBoot!EntityRelation (
+			name <- relation.name,
+			target <- relation.target,
+			type <- thisModule.convertRelationType(relation.type),
+			mappedBy <- if relation.type = #ONE_TO_MANY or relation.type = #MANY_TO_MANY
+						then relation.target.name.toLower()
+						else '' endif,
+			cascade <- 'CascadeType.ALL',
+			fetchType <- if relation.type = #ONE_TO_MANY or relation.type = #MANY_TO_MANY
+						then #LAZY
+						else #EAGER endif
+		)
+}
+
+-- ========== LAZY RULES POUR CRÉER LES MÉTHODES CRUD ==========
+
+-- Lazy rule: GET by ID
+lazy rule createGetByIdMethod {
+	from
+		model : Microservice!Model
+	to
+		method : SpringBoot!ControllerMethod (
+			name <- 'get' + model.name + 'ById',
+			path <- '/{id}',
+			method <- #GET,
+			returnType <- 'ResponseEntity<' + model.name + 'ResponseDTO>',
+			parameters <- Sequence{thisModule.createPathVariableParameter()}
+		)
+	do {
+		method;
+	}
+}
+
+-- Lazy rule: GET all
+lazy rule createGetAllMethod {
+	from
+		model : Microservice!Model
+	to
+		method : SpringBoot!ControllerMethod (
+			name <- 'getAll' + model.name + 's',
+			path <- '',
+			method <- #GET,
+			returnType <- 'ResponseEntity<List<' + model.name + 'ResponseDTO>>',
+			parameters <- Sequence{}
+		)
+	do {
+		method;
+	}
+}
+
+-- Lazy rule: POST (Create)
+lazy rule createCreateMethod {
+	from
+		model : Microservice!Model
+	to
+		method : SpringBoot!ControllerMethod (
+			name <- 'create' + model.name,
+			path <- '',
+			method <- #POST,
+			returnType <- 'ResponseEntity<' + model.name + 'ResponseDTO>',
+			parameters <- Sequence{thisModule.createRequestBodyParameter(model)}
+		)
+	do {
+		method;
+	}
+}
+
+-- Lazy rule: PUT (Update)
+lazy rule createUpdateMethod {
+	from
+		model : Microservice!Model
+	to
+		method : SpringBoot!ControllerMethod (
+			name <- 'update' + model.name,
+			path <- '/{id}',
+			method <- #PUT,
+			returnType <- 'ResponseEntity<' + model.name + 'ResponseDTO>',
+			parameters <- Sequence{
+				thisModule.createPathVariableParameter(),
+				thisModule.createRequestBodyParameter(model)
+			}
+		)
+	do {
+		method;
+	}
+}
+
+-- Lazy rule: DELETE
+lazy rule createDeleteMethod {
+	from
+		model : Microservice!Model
+	to
+		method : SpringBoot!ControllerMethod (
+			name <- 'delete' + model.name,
+			path <- '/{id}',
+			method <- #DELETE,
+			returnType <- 'ResponseEntity<Void>',
+			parameters <- Sequence{thisModule.createPathVariableParameter()}
+		)
+	do {
+		method;
+	}
+}
+
+-- ========== LAZY RULES POUR LES PARAMÈTRES ==========
+
+-- Lazy rule pour créer un paramètre PathVariable
+lazy rule createPathVariableParameter {
+	from
+		s : String  -- Dummy parameter
+	to
+		param : SpringBoot!MethodParameter (
+			name <- 'id',
+			type <- 'Long',
+			paramType <- #PATH_VARIABLE
+		)
+	do {
+		param;
+	}
+}
+
+-- Lazy rule pour créer un paramètre RequestBody
+lazy rule createRequestBodyParameter {
+	from
+		model : Microservice!Model
+	to
+		param : SpringBoot!MethodParameter (
+			name <- 'request',
+			type <- model.name + 'RequestDTO',
+			paramType <- #REQUEST_BODY
+		)
+	do {
+		param;
+	}
+}

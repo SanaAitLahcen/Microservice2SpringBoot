@@ -1,0 +1,836 @@
+-- @path SpringBoot=/ProjetMicroservice/model/SpringBoot.ecore
+-- @nsURI SpringBoot=platform:/resource/ProjetMicroservice/model/SpringBoot.ecore
+
+-- La Query principale qui génère le code Spring Boot et l'affiche dans la console
+query SpringBoot2Code =
+	let system : SpringBoot!SpringBootSystem = SpringBoot!SpringBootSystem.allInstances()->first() in
+	system.generateCompleteProject().debug('SPRING_BOOT_CODE');
+
+-- ============================================
+-- HELPERS GÉNÉRAUX
+-- ============================================
+
+-- Helper pour convertir FieldType en type Java
+helper def: fieldTypeToJava(type : SpringBoot!FieldType) : String =
+	if type = #STRING then 'String'
+	else if type = #INTEGER then 'Integer'
+	else if type = #LONG then 'Long'
+	else if type = #DOUBLE then 'Double'
+	else if type = #FLOAT then 'Float'
+	else if type = #BOOLEAN then 'Boolean'
+	else if type = #DATE then 'LocalDate'
+	else if type = #DATETIME then 'LocalDateTime'
+	else if type = #BIGDECIMAL then 'BigDecimal'
+	else if type = #UUID then 'UUID'
+	else 'String'
+	endif endif endif endif endif endif endif endif endif endif;
+
+-- Helper pour convertir RelationType en annotation JPA
+helper def: relationTypeToAnnotation(type : SpringBoot!RelationType) : String =
+	if type = #ONE_TO_ONE then '@OneToOne'
+	else if type = #ONE_TO_MANY then '@OneToMany'
+	else if type = #MANY_TO_ONE then '@ManyToOne'
+	else if type = #MANY_TO_MANY then '@ManyToMany'
+	else '@OneToOne'
+	endif endif endif endif;
+
+-- Helper pour convertir FetchType
+helper def: fetchTypeToString(fetch : SpringBoot!FetchType) : String =
+	if fetch = #LAZY then 'FetchType.LAZY'
+	else if fetch = #EAGER then 'FetchType.EAGER'
+	else 'FetchType.LAZY'
+	endif endif;
+
+-- Helper pour convertir HttpMethod en annotation Spring
+helper def: httpMethodToAnnotation(method : SpringBoot!HttpMethod) : String =
+	if method = #GET then '@GetMapping'
+	else if method = #POST then '@PostMapping'
+	else if method = #PUT then '@PutMapping'
+	else if method = #DELETE then '@DeleteMapping'
+	else if method = #PATCH then '@PatchMapping'
+	else '@GetMapping'
+	endif endif endif endif endif;
+
+-- Helper pour convertir ParameterType en annotation
+helper def: paramTypeToAnnotation(paramType : SpringBoot!ParameterType) : String =
+	if paramType = #PATH_VARIABLE then '@PathVariable'
+	else if paramType = #REQUEST_PARAM then '@RequestParam'
+	else if paramType = #REQUEST_BODY then '@RequestBody @Valid'
+	else if paramType = #REQUEST_HEADER then '@RequestHeader'
+	else ''
+	endif endif endif endif;
+
+-- Helper pour convertir Visibility
+helper def: visibilityToString(visibility : SpringBoot!Visibility) : String =
+	if visibility = #PUBLIC then 'public'
+	else if visibility = #PRIVATE then 'private'
+	else if visibility = #PROTECTED then 'protected'
+	else if visibility = #PACKAGE_PRIVATE then ''
+	else 'private'
+	endif endif endif endif;
+
+-- Helper pour obtenir le package de base
+helper def: getBasePackage(systemName : String) : String =
+	if systemName.oclIsUndefined() or systemName = '' then
+		'com.example.application'
+	else
+		'com.example.' + systemName.toLower().replaceAll(' ', '_')
+	endif;
+
+-- Helper pour capitaliser la première lettre
+helper def: capitalize(str : String) : String =
+	if str.size() > 0 then
+		str.substring(1, 1).toUpper() + str.substring(2, str.size())
+	else
+		str
+	endif;
+
+-- ============================================
+-- GÉNÉRATION DU PROJET COMPLET
+-- ============================================
+
+helper context SpringBoot!SpringBootSystem def: generateCompleteProject() : String =
+	'==========================================================
+PROJET SPRING BOOT GENERE: ' + self.name + '
+==========================================================
+
+' + self.generateProjectStructure() + '
+
+' + self.generatePomXml() + '
+
+' + self.generateApplicationYml() + '
+
+' + self.generateMainClass() + '
+
+' + self.generateAllComponents();
+
+-- Structure du projet
+helper context SpringBoot!SpringBootSystem def: generateProjectStructure() : String =
+	'📁 Structure du projet:
+' + self.name.toLower() + '/
+├── pom.xml
+├── src/
+│   ├── main/
+│   │   ├── java/
+│   │   │   └── ' + thisModule.getBasePackage(self.name).replaceAll('\\.', '/') + '/
+│   │   │       ├── Application.java
+│   │   │       ├── entity/
+│   │   │       ├── repository/
+│   │   │       ├── dto/
+│   │   │       ├── mapper/
+│   │   │       ├── service/
+│   │   │       └── controller/
+│   │   └── resources/
+│   │       ├── application.yml
+│   │       └── application-dev.yml
+│   └── test/
+└── target/
+';
+
+-- Génération de tous les composants 
+helper context SpringBoot!SpringBootSystem def: generateAllComponents() : String =
+	self.elements->iterate(element; acc : String = '' |
+		acc + 
+		if element.oclIsTypeOf(SpringBoot!Entity) then
+			element.generateEntityCode() + '
+
+'
+		else if element.oclIsTypeOf(SpringBoot!Repository) then
+			element.generateRepositoryCode() + '
+
+'
+		else if element.oclIsTypeOf(SpringBoot!DTO) then
+			element.generateDTOCode() + '
+
+'
+		else if element.oclIsTypeOf(SpringBoot!Mapper) then
+			element.generateMapperCode() + '
+
+'
+		else if element.oclIsTypeOf(SpringBoot!Service) then
+			element.generateServiceCode() + '
+
+'
+		else if element.oclIsTypeOf(SpringBoot!Controller) then
+			element.generateControllerCode() + '
+
+'
+		else
+			''
+		endif endif endif endif endif endif
+	);
+
+-- ============================================
+-- GÉNÉRATION DES ENTITÉS JPA (JAKARTA)
+-- ============================================
+
+helper context SpringBoot!Entity def: generateEntityCode() : String =
+	'========================================
+📄 FICHIER: src/main/java/' + self.packageName.replaceAll('\\.', '/') + '/' + self.name + '.java
+========================================
+package ' + self.packageName + ';
+
+import jakarta.persistence.*;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import java.util.UUID;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Entity ' + self.name + '
+ * Table: ' + self.tableName + '
+ */
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+@Entity
+@Table(name = "' + self.tableName + '")
+public class ' + self.name + ' {
+
+' + self.generateEntityFields() + 
+(if self.relations->notEmpty() then '
+' + self.generateEntityRelations() else '' endif) + '
+}';
+
+-- Génération des champs de l'entité
+helper context SpringBoot!Entity def: generateEntityFields() : String =
+	self.fields->iterate(field; acc : String = '' |
+		acc + 
+		(if field.isId then 
+			'    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+' 
+		else '' endif) +
+		'    @Column(name = "' + field.columnName + '"' +
+		(if not field.nullable then ', nullable = false' else '' endif) +
+		(if field.unique then ', unique = true' else '' endif) +
+		(if field.length > 0 then ', length = ' + field.length.toString() else '' endif) +
+		')
+    ' + thisModule.visibilityToString(field.visibility) + ' ' + 
+		thisModule.fieldTypeToJava(field.type) + ' ' + field.name + ';
+
+'
+	);
+
+-- Génération des relations JPA
+helper context SpringBoot!Entity def: generateEntityRelations() : String =
+	self.relations->iterate(relation; acc : String = '' |
+		acc + '    ' + thisModule.relationTypeToAnnotation(relation.type) +
+		'(fetch = ' + thisModule.fetchTypeToString(relation.fetchType) +
+		', cascade = ' + relation.cascade +
+		(if relation.mappedBy <> '' then 
+			', mappedBy = "' + relation.mappedBy + '"' 
+		else '' endif) + ')
+    private ' + 
+		(if relation.type = #ONE_TO_MANY or relation.type = #MANY_TO_MANY then
+			'List<' + relation.target.name + '>'
+		else
+			relation.target.name
+		endif) + ' ' + relation.name + ';
+
+'
+	);
+
+-- ============================================
+-- GÉNÉRATION DES REPOSITORIES
+-- ============================================
+
+helper context SpringBoot!Repository def: generateRepositoryCode() : String =
+	'========================================
+📄 FICHIER: src/main/java/' + self.packageName.replaceAll('\\.', '/') + '/' + self.name + '.java
+========================================
+package ' + self.packageName + ';
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+import ' + self.entity.packageName + '.' + self.entity.name + ';
+
+/**
+ * Repository interface for ' + self.entity.name + '
+ */
+@Repository
+public interface ' + self.name + ' extends JpaRepository<' + self.entity.name + ', ' + self.idType + '> {
+    
+    // Méthodes de requête personnalisées
+    // Exemple: List<' + self.entity.name + '> findByName(String name);
+    // Exemple: Optional<' + self.entity.name + '> findByEmail(String email);
+    
+}';
+
+-- ============================================
+-- GÉNÉRATION DES DTOs
+-- ============================================
+
+helper context SpringBoot!DTO def: generateDTOCode() : String =
+	'========================================
+📄 FICHIER: src/main/java/' + self.packageName.replaceAll('\\.', '/') + '/' + self.name + '.java
+========================================
+package ' + self.packageName + ';
+
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import jakarta.validation.constraints.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import java.util.UUID;
+
+/**
+ * DTO ' + self.name + '
+ * Type: ' + self.type.toString() + '
+ */
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class ' + self.name + ' {
+
+' + self.generateDTOFields() + '
+}';
+
+-- Génération des champs du DTO
+helper context SpringBoot!DTO def: generateDTOFields() : String =
+	self.fields->iterate(field; acc : String = '' |
+		acc + 
+		(if field.validation <> '' then 
+			'    ' + field.validation + '
+' 
+		else '' endif) +
+		'    ' + thisModule.visibilityToString(field.visibility) + ' ' + 
+		field.type + ' ' + field.name + ';
+
+'
+	);
+
+-- ============================================
+-- GÉNÉRATION DES MAPPERS
+-- ============================================
+
+helper context SpringBoot!Mapper def: generateMapperCode() : String =
+	'========================================
+📄 FICHIER: src/main/java/' + self.packageName.replaceAll('\\.', '/') + '/' + self.name + '.java
+========================================
+package ' + self.packageName + ';
+
+import org.springframework.stereotype.Component;
+import ' + self.entity.packageName + '.' + self.entity.name + ';
+import ' + self.requestDTO.packageName + '.' + self.requestDTO.name + ';
+import ' + self.responseDTO.packageName + '.' + self.responseDTO.name + ';
+
+/**
+ * Mapper for ' + self.entity.name + ' entity and DTOs
+ */
+@Component
+public class ' + self.name + ' {
+
+    /**
+     * Convert RequestDTO to Entity
+     */
+    public ' + self.entity.name + ' toEntity(' + self.requestDTO.name + ' dto) {
+        if (dto == null) return null;
+        
+        return ' + self.entity.name + '.builder()
+' + self.generateToEntityMappingBuilder() + '                .build();
+    }
+
+    /**
+     * Convert Entity to ResponseDTO
+     */
+    public ' + self.responseDTO.name + ' toResponseDTO(' + self.entity.name + ' entity) {
+        if (entity == null) return null;
+        
+        return ' + self.responseDTO.name + '.builder()
+' + self.generateToResponseDTOMappingBuilder() + '                .build();
+    }
+
+    /**
+     * Update existing entity from RequestDTO
+     */
+    public void updateEntityFromDTO(' + self.requestDTO.name + ' dto, ' + self.entity.name + ' entity) {
+        if (dto == null || entity == null) return;
+' + self.generateUpdateMapping() + '    }
+}';
+
+-- Mapping vers Entity avec builder
+helper context SpringBoot!Mapper def: generateToEntityMappingBuilder() : String =
+	self.requestDTO.fields->iterate(field; acc : String = '' |
+		acc + '                .' + field.name + 
+		'(dto.get' + thisModule.capitalize(field.name) + '())
+'
+	);
+
+-- Mapping vers ResponseDTO avec builder
+helper context SpringBoot!Mapper def: generateToResponseDTOMappingBuilder() : String =
+	self.responseDTO.fields->iterate(field; acc : String = '' |
+		acc + '                .' + field.name + 
+		'(entity.get' + thisModule.capitalize(field.name) + '())
+'
+	);
+
+-- Update mapping
+helper context SpringBoot!Mapper def: generateUpdateMapping() : String =
+	self.requestDTO.fields->iterate(field; acc : String = '' |
+		acc + '        if (dto.get' + thisModule.capitalize(field.name) + 
+		'() != null) {
+            entity.set' + thisModule.capitalize(field.name) + 
+		'(dto.get' + thisModule.capitalize(field.name) + '());
+        }
+'
+	);
+
+-- ============================================
+-- GÉNÉRATION DES SERVICES
+-- ============================================
+
+helper context SpringBoot!Service def: generateServiceCode() : String =
+	let entityName : String = self.repository.entity.name in
+	let mapper : SpringBoot!Mapper = self.getMapperForEntity() in
+	let requestDTOName : String = if mapper.oclIsUndefined() then entityName + 'RequestDTO' else mapper.requestDTO.name endif in
+	let responseDTOName : String = if mapper.oclIsUndefined() then entityName + 'ResponseDTO' else mapper.responseDTO.name endif in
+	let mapperName : String = if mapper.oclIsUndefined() then entityName + 'Mapper' else mapper.name endif in
+	'========================================
+📄 FICHIER: src/main/java/' + self.packageName.replaceAll('\\.', '/') + '/' + self.name + '.java
+========================================
+package ' + self.packageName + ';
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import java.util.List;
+import java.util.stream.Collectors;
+import ' + self.repository.packageName + '.' + self.repository.name + ';
+import ' + self.repository.entity.packageName + '.' + entityName + ';
+' + (if not mapper.oclIsUndefined() then 
+'import ' + mapper.packageName + '.' + mapperName + ';
+import ' + mapper.requestDTO.packageName + '.' + requestDTOName + ';
+import ' + mapper.responseDTO.packageName + '.' + responseDTOName + ';
+' else '' endif) + '
+/**
+ * Service for ' + entityName + '
+ * Business logic layer using DTOs
+ */
+@Service
+@Transactional
+@RequiredArgsConstructor
+public class ' + self.name + ' {
+
+    private final ' + self.repository.name + ' repository;
+    private final ' + mapperName + ' mapper;
+
+    /**
+     * Create a new ' + entityName + '
+     */
+    public ' + responseDTOName + ' create(' + requestDTOName + ' requestDTO) {
+        log.debug("Creating new ' + entityName + ': {}", requestDTO);
+        ' + entityName + ' entity = mapper.toEntity(requestDTO);
+        ' + entityName + ' saved = repository.save(entity);
+        return mapper.toResponseDTO(saved);
+    }
+
+    /**
+     * Find ' + entityName + ' by ID
+     */
+    @Transactional(readOnly = true)
+    public ' + responseDTOName + ' findById(Long id) {
+        log.debug("Finding ' + entityName + ' with id: {}", id);
+        return repository.findById(id)
+                .map(mapper::toResponseDTO)
+                .orElseThrow(() -> new RuntimeException("' + entityName + ' not found with id: " + id));
+    }
+
+    /**
+     * Find all ' + entityName + 's
+     */
+    @Transactional(readOnly = true)
+    public List<' + responseDTOName + '> findAll() {
+        log.debug("Finding all ' + entityName + 's");
+        return repository.findAll().stream()
+                .map(mapper::toResponseDTO)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Update an existing ' + entityName + '
+     */
+    public ' + responseDTOName + ' update(Long id, ' + requestDTOName + ' requestDTO) {
+        log.debug("Updating ' + entityName + ' with id: {}", id);
+        ' + entityName + ' entity = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("' + entityName + ' not found with id: " + id));
+        
+        mapper.updateEntityFromDTO(requestDTO, entity);
+        ' + entityName + ' updated = repository.save(entity);
+        return mapper.toResponseDTO(updated);
+    }
+
+    /**
+     * Delete ' + entityName + ' by ID
+     */
+    public void deleteById(Long id) {
+        log.debug("Deleting ' + entityName + ' with id: {}", id);
+        if (!repository.existsById(id)) {
+            throw new RuntimeException("' + entityName + ' not found with id: " + id);
+        }
+        repository.deleteById(id);
+    }
+
+    /**
+     * Check if ' + entityName + ' exists
+     */
+    @Transactional(readOnly = true)
+    public boolean exists(Long id) {
+        return repository.existsById(id);
+    }
+}';
+
+-- Helper pour trouver le mapper correspondant à l'entité du service
+helper context SpringBoot!Service def: getMapperForEntity() : SpringBoot!Mapper =
+	SpringBoot!Mapper.allInstances()
+		->select(m | m.entity = self.repository.entity)
+		->first();
+
+-- ============================================
+-- GÉNÉRATION DES CONTROLLERS
+-- ============================================
+
+helper context SpringBoot!Controller def: generateControllerCode() : String =
+	let entityName : String = self.service.repository.entity.name in
+	let requestDTOName : String = self.mapper.requestDTO.name in
+	let responseDTOName : String = self.mapper.responseDTO.name in
+	'========================================
+📄 FICHIER: src/main/java/' + self.packageName.replaceAll('\\.', '/') + '/' + self.name + '.java
+========================================
+package ' + self.packageName + ';
+
+import org.springframework.web.bind.annotation.*;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import jakarta.validation.Valid;
+import java.util.List;
+import ' + self.service.packageName + '.' + self.service.name + ';
+import ' + self.mapper.requestDTO.packageName + '.' + requestDTOName + ';
+import ' + self.mapper.responseDTO.packageName + '.' + responseDTOName + ';
+
+/**
+ * REST Controller for ' + entityName + '
+ * Exposes CRUD operations via HTTP endpoints
+ */
+@RestController
+@RequestMapping("' + self.basePath + '")
+@RequiredArgsConstructor
+@Slf4j
+public class ' + self.name + ' {
+
+    private final ' + self.service.name + ' service;
+
+' + self.generateControllerMethods(responseDTOName) + '
+}';
+
+-- Génération des méthodes du contrôleur
+helper context SpringBoot!Controller def: generateControllerMethods(responseDTOName : String) : String =
+	self.methods->iterate(method; acc : String = '' |
+		acc + '    /**
+     * ' + method.name + '
+     */
+    ' + thisModule.httpMethodToAnnotation(method.method) + 
+		(if method.path <> '' then '("' + method.path + '")' else '' endif) + '
+    public ' + method.returnType + ' ' + method.name + '(' +
+		self.generateMethodParameters(method) + ') {
+        log.info("' + method.method.toString() + ' ' + self.basePath + method.path + '");
+' + self.generateMethodBody(method, responseDTOName) + '    }
+
+'
+	);
+
+-- Génération des paramètres de méthode
+helper context SpringBoot!Controller def: generateMethodParameters(method : SpringBoot!ControllerMethod) : String =
+	method.parameters->iterate(param; acc : String = '' |
+		if acc = '' then
+			thisModule.paramTypeToAnnotation(param.paramType) + ' ' + param.type + ' ' + param.name
+		else
+			acc + ', ' + thisModule.paramTypeToAnnotation(param.paramType) + ' ' + param.type + ' ' + param.name
+		endif
+	);
+
+-- Génération du corps de méthode
+helper context SpringBoot!Controller def: generateMethodBody(method : SpringBoot!ControllerMethod, responseDTOName : String) : String =
+	if method.method = #GET then
+		if method.path = '/{id}' then
+			'        ' + responseDTOName + ' response = service.findById(id);
+        return ResponseEntity.ok(response);
+'
+		else
+			'        List<' + responseDTOName + '> response = service.findAll();
+        return ResponseEntity.ok(response);
+'
+		endif
+	else if method.method = #POST then
+		'        ' + responseDTOName + ' response = service.create(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+'
+	else if method.method = #PUT then
+		'        ' + responseDTOName + ' response = service.update(id, request);
+        return ResponseEntity.ok(response);
+'
+	else if method.method = #DELETE then
+		'        service.deleteById(id);
+        return ResponseEntity.noContent().build();
+'
+	else
+		'        // TODO: Implémenter le corps de la méthode
+        return ResponseEntity.ok().build();
+'
+	endif endif endif endif;
+
+-- ============================================
+-- GÉNÉRATION DU POM.XML (JAKARTA + POSTGRESQL)
+-- ============================================
+
+helper context SpringBoot!SpringBootSystem def: generatePomXml() : String =
+	'========================================
+📄 FICHIER: pom.xml
+========================================
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.2.0</version>
+        <relativePath/>
+    </parent>
+    
+    <groupId>com.example</groupId>
+    <artifactId>' + self.name.toLower() + '</artifactId>
+    <version>1.0.0</version>
+    <name>' + self.name + '</name>
+    <description>Generated Spring Boot Application with Jakarta EE</description>
+    
+    <properties>
+        <java.version>17</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+    
+    <dependencies>
+        <!-- Spring Boot Starters -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        
+        <!-- PostgreSQL Driver -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        
+        <!-- H2 for testing (optional) -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        
+        <!-- Lombok -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+        
+        <!-- Spring Boot DevTools (optional) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-devtools</artifactId>
+            <scope>runtime</scope>
+            <optional>true</optional>
+        </dependency>
+        
+        <!-- Testing -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+    
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>';
+
+-- ============================================
+-- GÉNÉRATION DE APPLICATION.YML (POSTGRESQL)
+-- ============================================
+
+helper context SpringBoot!SpringBootSystem def: generateApplicationYml() : String =
+	'========================================
+📄 FICHIER: src/main/resources/application.yml
+========================================
+spring:
+  application:
+    name: ' + self.name + '
+  
+  # PostgreSQL Configuration
+  datasource:
+    url: jdbc:postgresql://localhost:5432/' + self.name.toLower() + '_db
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+    
+    # Connection Pool Configuration
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  
+  # JPA/Hibernate Configuration
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          lob:
+            non_contextual_creation: true
+        default_schema: public
+    open-in-view: false
+
+# Server Configuration
+server:
+  port: 8080
+  error:
+    include-message: always
+    include-binding-errors: always
+
+# Logging Configuration
+logging:
+  level:
+    root: INFO
+    ' + thisModule.getBasePackage(self.name) + ': DEBUG
+    org.springframework.web: INFO
+    org.hibernate: INFO
+    org.hibernate.SQL: DEBUG
+    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
+
+========================================
+📄 FICHIER: src/main/resources/application-dev.yml
+========================================
+spring:
+  # Development Database (H2 or local PostgreSQL)
+  datasource:
+    url: jdbc:postgresql://localhost:5432/' + self.name.toLower() + '_dev
+    username: postgres
+    password: postgres
+  
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: true
+
+logging:
+  level:
+    ' + thisModule.getBasePackage(self.name) + ': TRACE
+
+========================================
+📄 FICHIER: src/main/resources/application-prod.yml
+========================================
+spring:
+  # Production Database
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/' + self.name.toLower() + '_prod}
+    username: ${DATABASE_USERNAME:postgres}
+    password: ${DATABASE_PASSWORD}
+    
+    hikari:
+      maximum-pool-size: 20
+  
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+
+logging:
+  level:
+    root: WARN
+    ' + thisModule.getBasePackage(self.name) + ': INFO';
+
+-- ============================================
+-- GÉNÉRATION DE LA CLASSE PRINCIPALE
+-- ============================================
+
+helper context SpringBoot!SpringBootSystem def: generateMainClass() : String =
+	let basePackage : String = thisModule.getBasePackage(self.name) in
+	'========================================
+📄 FICHIER: src/main/java/' + basePackage.replaceAll('\\.', '/') + '/Application.java
+========================================
+package ' + basePackage + ';
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+
+/**
+ * Main Application class for ' + self.name + '
+ * Spring Boot application with Jakarta EE and PostgreSQL
+ */
+@SpringBootApplication
+@EnableJpaRepositories
+@EnableTransactionManagement
+public class Application {
+
+    public static void main(String[] args) {
+        SpringApplication.run(Application.class, args);
+        System.out.println("
+========================================");
+        System.out.println("🚀 ' + self.name + ' Application Started");
+        System.out.println("📊 Database: PostgreSQL");
+        System.out.println("🌐 Server: http://localhost:8080");
+        System.out.println("📚 API Base: http://localhost:8080/api");
+        System.out.println("========================================
+");
+    }
+}';
